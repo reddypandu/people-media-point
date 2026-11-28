@@ -34,8 +34,62 @@ const AdminContentManager = () => {
         .order("display_order")
         .order("created_at", { ascending: false }),
     ]);
-    if (!breakingResult.error) setBreakingItems(breakingResult.data || []);
-    if (!adResult.error) setAds(adResult.data || []);
+
+    const nowTime = Date.now();
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+
+    let validBreaking = breakingResult.data || [];
+    if (!breakingResult.error && breakingResult.data) {
+      const expiredBreaking = breakingResult.data.filter((item) => {
+        if (item.is_expiring === false) return false;
+        if (item.expires_at) return new Date(item.expires_at).getTime() <= nowTime;
+        if (item.created_at) return nowTime - new Date(item.created_at).getTime() >= sevenDaysMs;
+        return false;
+      });
+
+      if (expiredBreaking.length > 0) {
+        const expiredIds = expiredBreaking.map((b) => b.id);
+        validBreaking = breakingResult.data.filter((b) => !expiredIds.includes(b.id));
+        supabase
+          .from("breaking_news")
+          .delete()
+          .in("id", expiredIds)
+          .then(({ error }) => {
+            if (error) console.warn("Failed to delete expired breaking news:", error.message);
+          });
+      }
+    }
+
+    let validAds = adResult.data || [];
+    if (!adResult.error && adResult.data) {
+      const expiredAds = adResult.data.filter((item) => {
+        if (item.is_expiring === false) return false;
+        if (item.expires_at) return new Date(item.expires_at).getTime() <= nowTime;
+        if (item.created_at) return nowTime - new Date(item.created_at).getTime() >= sevenDaysMs;
+        return false;
+      });
+
+      if (expiredAds.length > 0) {
+        const expiredIds = expiredAds.map((a) => a.id);
+        validAds = adResult.data.filter((a) => !expiredIds.includes(a.id));
+
+        const adImages = expiredAds.map((a) => a.image_storage_path).filter(Boolean);
+        if (adImages.length > 0) {
+          supabase.storage.from("news-images").remove(adImages).catch(() => {});
+        }
+
+        supabase
+          .from("sidebar_ads")
+          .delete()
+          .in("id", expiredIds)
+          .then(({ error }) => {
+            if (error) console.warn("Failed to delete expired sidebar ads:", error.message);
+          });
+      }
+    }
+
+    setBreakingItems(validBreaking);
+    setAds(validAds);
   };
 
   useEffect(() => {

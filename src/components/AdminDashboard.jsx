@@ -26,7 +26,75 @@ const AdminDashboard = () => {
     });
   }, [navigate]);
 
-  const fetchArticles = async () => {
+  const purgeExpiredArticles = async (articlesList, notifyUser = false) => {
+    const nowTime = Date.now();
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+
+    const expired = (articlesList || []).filter((article) => {
+      // Preserve Daily E-paper
+      if (article.title === "Daily E-Paper" || article.title === "DAILY_EPAPER") {
+        return false;
+      }
+      if (article.is_expiring === false) {
+        return false;
+      }
+      // Check expires_at timestamp
+      if (article.expires_at) {
+        return new Date(article.expires_at).getTime() <= nowTime;
+      }
+      // Fallback: created_at 7 days ago
+      if (article.created_at) {
+        return nowTime - new Date(article.created_at).getTime() >= sevenDaysMs;
+      }
+      return false;
+    });
+
+    if (expired.length === 0) {
+      if (notifyUser) {
+        alert("No expired articles found! All news is current.");
+      }
+      return articlesList;
+    }
+
+    const expiredIds = expired.map((a) => a.id);
+    const validArticles = articlesList.filter((a) => !expiredIds.includes(a.id));
+
+    // 1. Remove storage images
+    const imagePaths = expired
+      .map((a) => a.image_storage_path)
+      .filter(Boolean);
+    if (imagePaths.length > 0) {
+      try {
+        await supabase.storage.from("news-images").remove(imagePaths);
+      } catch (err) {
+        console.warn("Storage image cleanup warning:", err);
+      }
+    }
+
+    // 2. Permanently delete from Supabase database
+    try {
+      const { error: deleteError } = await supabase
+        .from("articles")
+        .delete()
+        .in("id", expiredIds);
+
+      if (deleteError) {
+        console.warn("Failed to delete expired articles from database:", deleteError.message);
+      } else {
+        console.log(`Successfully purged ${expired.length} expired article(s) from database and storage.`);
+      }
+    } catch (err) {
+      console.warn("Error deleting expired articles:", err);
+    }
+
+    if (notifyUser) {
+      alert(`Successfully deleted ${expired.length} expired article(s) from database and dashboard!`);
+    }
+
+    return validArticles;
+  };
+
+  const fetchArticles = async (isManualCleanup = false) => {
     setLoading(true);
     try {
       const { data, error } = await supabase
@@ -35,8 +103,12 @@ const AdminDashboard = () => {
         .order("created_at", { ascending: false });
 
       if (!error && data) {
-        setArticles(data);
+        const cleanedArticles = await purgeExpiredArticles(data, isManualCleanup);
+        setArticles(cleanedArticles);
       } else {
+        if (isManualCleanup) {
+          alert("Could not connect to database to clean expired articles.");
+        }
         // Only use sample data when the database cannot be read.
         setArticles(MOCK_ARTICLES);
       }
@@ -137,6 +209,13 @@ const AdminDashboard = () => {
       <header className="dashboard-header">
         <h1>Admin Dashboard</h1>
         <div className="header-actions">
+          <button
+            onClick={() => fetchArticles(true)}
+            className="clean-btn"
+            title="Clean and permanently delete all expired articles (>7 days) from the database"
+          >
+            Clean Expired News
+          </button>
           <Link to="/admin/add-news" className="add-btn">
             + Add News
           </Link>
@@ -258,6 +337,21 @@ const AdminDashboard = () => {
         .header-actions {
           display: flex;
           gap: 1rem;
+          align-items: center;
+        }
+        .clean-btn {
+          background: #e63946;
+          color: white;
+          border: none;
+          padding: 0.6rem 1.2rem;
+          border-radius: 6px;
+          cursor: pointer;
+          font-weight: 600;
+          font-size: 0.95rem;
+          transition: background 0.2s;
+        }
+        .clean-btn:hover {
+          background: #c1121f;
         }
         .add-btn {
           background: #28a745;

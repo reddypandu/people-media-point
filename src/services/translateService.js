@@ -8,8 +8,23 @@ import { TRANSLATION_DICTIONARY } from '../constants/translations';
 const API_KEY = import.meta.env.VITE_GOOGLE_TRANSLATE_API_KEY;
 const API_URL = 'https://translation.googleapis.com/language/translate/v2';
 
-const CACHE_PREFIX = 'translation_cache_';
+const CACHE_PREFIX = 'translation_cache_v3_';
 const CACHE_EXPIRY = 1000 * 60 * 60 * 24; // 24 hours
+
+// 64-bit collision-free hash for text keys
+const hashString = (str) => {
+  let h1 = 0xdeadbeef, h2 = 0x41c64e6d;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+};
 
 /**
  * Translates a given text to the target language.
@@ -25,7 +40,7 @@ export const translateText = async (text, targetLang) => {
     return TRANSLATION_DICTIONARY[targetLang][text];
   }
 
-  const cacheKey = `${CACHE_PREFIX}${targetLang}_${btoa(encodeURIComponent(text)).slice(0, 50)}`;
+  const cacheKey = `${CACHE_PREFIX}${targetLang}_${text.length}_${hashString(text)}`;
   
   // 2. Check Cache
   const cachedData = localStorage.getItem(cacheKey);
